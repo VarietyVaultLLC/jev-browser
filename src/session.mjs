@@ -9,7 +9,7 @@
 // target, value. Pages too big for one request (see budget.mjs) are split into chunks: each chunk
 // nominates its best elements, then one final request picks among them and answers the rest. Follow-up requests are made only when needed: a key to press, a drag destination,
 // an option to select, or a stricter "is it done" when the answers disagree.
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright";
 import { jev } from "./jev.mjs";
@@ -1016,7 +1016,40 @@ export class JevBrowser {
     return out;
   }
 
-  async screenshot({ path, fullPage = false } = {}) { return this.page.screenshot({ path, fullPage }); }
+  // A WebGL page that redraws every frame can keep Playwright's screenshot waiting until it times out;
+  // the raw CDP capture takes the frame as it is.
+  async screenshot({ path, fullPage = false } = {}) {
+    try { return await this.page.screenshot({ path, fullPage, timeout: 15_000 }); } catch (e) {
+      if (!/timeout/i.test(e.message)) throw e;
+      const s = await this.context.newCDPSession(this.page);
+      try {
+        const { data } = await s.send("Page.captureScreenshot", { format: "png", captureBeyondViewport: fullPage });
+        const buf = Buffer.from(data, "base64");
+        if (path) writeFileSync(path, buf);
+        return buf;
+      } finally { await s.detach().catch(() => {}); }
+    }
+  }
+
+  // Mouse at page coordinates (CSS pixels from the viewport's top-left), for what has no element to name:
+  // a canvas, a map, a 3D view. click | right_click | double_click | move | drag (to to_x, to_y) | wheel (dy, dx).
+  async mouse({ action, x, y, to_x, to_y, dx = 0, dy = 0, steps = 20, acceptDialog = false }) {
+    const m = this.page.mouse;
+    this.dialogPolicy = acceptDialog ? ACCEPT_DIALOGS : SAFE_DIALOGS;
+    if (![x, y].every(Number.isFinite)) throw new Error("mouse needs x and y");
+    if (action === "click") await m.click(x, y);
+    else if (action === "right_click") await m.click(x, y, { button: "right" });
+    else if (action === "double_click") await m.dblclick(x, y);
+    else if (action === "move") await m.move(x, y, { steps });
+    else if (action === "drag") {
+      if (![to_x, to_y].every(Number.isFinite)) throw new Error("drag needs to_x and to_y");
+      await m.move(x, y); await m.down(); await m.move(to_x, to_y, { steps }); await m.up();
+    } else if (action === "wheel") { await m.move(x, y); await m.wheel(dx, dy); }
+    else throw new Error(`unknown mouse action "${action}"`);
+    await this.settle({ quiet: 300, max: 3000 });
+    this.dialogPolicy = SAFE_DIALOGS;
+    return { action, x, y, ...(action === "drag" ? { to_x, to_y } : {}), ...(action === "wheel" ? { dx, dy } : {}), url: this.page.url() };
+  }
   // Attached: drop the connection and leave every tab open, ours included (a page the user may still be finishing).
   // The browser shows its "controlled by automated test software" bar for as long as we stay connected.
   async detach() {

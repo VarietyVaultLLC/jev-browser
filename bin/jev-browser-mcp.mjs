@@ -166,6 +166,20 @@ server.registerTool("browser_act", {
   },
 }, wrap(async ({ accept_dialog, ...args }) => text(await (await browser()).actOn({ ...args, acceptDialog: !!accept_dialog }))));
 
+server.registerTool("browser_mouse", {
+  title: "Mouse at coordinates",
+  annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+  description: "Mouse action at page coordinates (CSS pixels from the top-left of the page area, as in browser_screenshot) for things with no element number: canvases, maps, 3D viewers, drawing tools. Prefer browser_act whenever the target has an element number. Dialogs it opens are dismissed unless accept_dialog is true.",
+  inputSchema: {
+    action: z.enum(["click", "right_click", "double_click", "move", "drag", "wheel"]),
+    x: z.number(), y: z.number(),
+    to_x: z.number().optional().describe("drag: where to release"), to_y: z.number().optional(),
+    dy: z.number().optional().describe("wheel: vertical scroll in pixels (negative = up / zoom in on most 3D viewers)"),
+    dx: z.number().optional().describe("wheel: horizontal scroll in pixels"),
+    accept_dialog: z.boolean().optional(),
+  },
+}, wrap(async ({ accept_dialog, ...args }) => text(await (await browser()).mouse({ ...args, acceptDialog: !!accept_dialog }))));
+
 server.registerTool("browser_screenshot", {
   title: "Screenshot",
   annotations: { readOnlyHint: true, openWorldHint: false },
