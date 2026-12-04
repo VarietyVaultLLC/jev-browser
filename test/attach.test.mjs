@@ -44,7 +44,7 @@ test("cdpEndpoint: no port file, or a broken one, says how to switch remote debu
 
 async function usersBrowser(t) {
   const dir = mkdtempSync(join(tmpdir(), "jev-attach-"));
-  const theirs = await chromium.launchPersistentContext(dir, { args: ["--remote-debugging-port=0"] });
+  const theirs = await chromium.launchPersistentContext(dir, { args: ["--remote-debugging-port=0"], viewport: null });   // a real browser: no size emulation
   t.after(async () => { await theirs.close().catch(() => {}); rmSync(dir, { recursive: true, force: true }); });
   await until(() => existsSync(join(dir, "DevToolsActivePort")));
   const tab = theirs.pages()[0] ?? await theirs.newPage();
@@ -82,6 +82,31 @@ test("attached: works in a tab of its own and never drives, follows or resizes t
   await b.close();
   assert.deepEqual(await titles(theirs), ["theirs", "later"]);            // our tabs are gone, theirs are untouched
   assert.equal(await tab.evaluate(() => 1 + 1), 2);                       // and the browser is still running
+});
+
+const windowOf = async (ctx, p) => {
+  const s = await ctx.newCDPSession(p);
+  try { return (await s.send("Browser.getWindowForTarget")).windowId; } finally { await s.detach().catch(() => {}); }
+};
+
+// A device-metrics override on a tab in the user's window shows them a scaled, letterboxed page (2026-12-04).
+test("attached: a viewport gets a real window of our own, never an emulated tab in the user's window", async t => {
+  const { dir, theirs, tab } = await usersBrowser(t);
+  const b = await JevBrowser.launch({ cdpUrl: dir });
+  t.after(() => b.close());
+  await b.open(doc("ours"));
+  const theirWindow = await windowOf(theirs, tab);                        // (headless gives every tab its own window)
+  assert.notEqual(await b.page.evaluate(() => screen.width), 0);
+
+  await b.open(doc("sized"), { viewport: "390x844" });
+  assert.notEqual(await windowOf(b.context, b.page), theirWindow);        // a size asked: a window of our own
+  assert.deepEqual(await b.page.evaluate(() => [innerWidth, innerHeight]), [390, 844]);
+  assert.notEqual(await b.page.evaluate(() => screen.width), 390);        // sized for real, not emulated
+  assert.deepEqual(await titles(theirs), ["theirs", "sized"]);            // our earlier tab was swapped out, not left behind
+
+  await b.open(doc("again"), { viewport: "800x600" });                    // already in our window: resized in place
+  assert.deepEqual(await b.page.evaluate(() => [innerWidth, innerHeight]), [800, 600]);
+  assert.equal(theirs.pages().length, 2);
 });
 
 test("attached: when its only tab was closed, the next open() makes a new tab instead of taking one", async t => {

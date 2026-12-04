@@ -20,6 +20,10 @@ import { WEBMCP_INIT, webmcpText } from "./webmcp.mjs";
 import { normalizeBlocks, batchBlocks, batchQuestions, pickBlocks, readResult, totalChars, MIN_PRUNE_CHARS, BUDGET_CHARS, DROP_BELOW, MAX_JEV_CALLS } from "./prune.mjs";
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function windowOf(context, page) {
+  const s = await context.newCDPSession(page);
+  try { return (await s.send("Browser.getWindowForTarget")).windowId; } finally { await s.detach().catch(() => {}); }
+}
 
 // "390x844" -> { width: 390, height: 844 }; anything else throws. The MCP schema uses the same pattern.
 export const VIEWPORT_RE = /^(\d{2,5})x(\d{2,5})$/;
@@ -200,6 +204,7 @@ export class JevBrowser {
     this.browser = browser; this.context = context; this.ownBrowser = ownBrowser;
     this.cdp = attached;             // attached to the user's running browser: the whole context is theirs, not ours
     this.own = new Set();            // attached: the tabs this session opened, the only ones it touches
+    this.windows = new Set();        // attached: windows this session opened, the only ones it resizes
     this.inflight = new Map(); this.events = []; this.frames = new Map(); this.lastPage = null;
     this.shown = null;               // the page whose element numbers the caller last saw
     this.dialogPolicy = SAFE_DIALOGS;
@@ -228,6 +233,34 @@ export class JevBrowser {
     return p;
   }
   async newTab() { return this.adopt(await this.context.newPage()); }
+
+  // Attached only. setViewportSize is a device-metrics override: on a tab in the user's window it shows them the page
+  // scaled and letterboxed. A requested size gets a separate window of ours instead, and that window is sized for real.
+  async newWindow() {
+    const mark = `about:blank#jev-window-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const shown = this.context.waitForEvent("page", { predicate: p => p.url() === mark, timeout: 15_000 });
+    const s = await this.browser.newBrowserCDPSession();
+    try { await s.send("Target.createTarget", { url: mark, newWindow: true }); } finally { await s.detach().catch(() => {}); }
+    const p = await this.adopt(await shown);
+    this.windows.add(await windowOf(this.context, p));
+    return p;
+  }
+  // Size our own window so its page area is this.viewport; a tab in any other window is left as it is.
+  async resizeWindow(p) {
+    const s = await this.context.newCDPSession(p);
+    try {
+      const { windowId } = await s.send("Browser.getWindowForTarget");
+      if (!this.windows.has(windowId)) return;
+      await s.send("Browser.setWindowBounds", { windowId, bounds: { windowState: "normal" } });
+      for (let i = 0; i < 3; i++) {   // the frame (title bar, toolbar) is measured, not guessed: a pass or two settles it
+        const [w, h] = await p.evaluate(() => [innerWidth, innerHeight]);
+        if (w === this.viewport.width && h === this.viewport.height) return;
+        const { bounds } = await s.send("Browser.getWindowBounds", { windowId });
+        await s.send("Browser.setWindowBounds", { windowId, bounds: { width: bounds.width + this.viewport.width - w, height: bounds.height + this.viewport.height - h } });
+        await sleep(100);
+      }
+    } finally { await s.detach().catch(() => {}); }
+  }
   // The tabs this session may touch: every tab of a browser it launched, only its own in an attached one.
   tabs() { return this.context.pages().filter(p => !this.cdp || this.own.has(p)); }
 
@@ -264,6 +297,11 @@ export class JevBrowser {
     if (this.cdp && this.page.isClosed()) this.page = await this.newTab();   // our last tab was closed: a new one, never the user's
     if (viewport) {
       this.viewport = typeof viewport === "string" ? parseViewport(viewport) : viewport;
+      if (this.cdp && !this.windows.has(await windowOf(this.context, this.page))) {   // swap our tab for a window of our own
+        const old = this.page;
+        this.page = await this.newWindow();
+        await old.close().catch(() => {});
+      }
       await Promise.all(this.tabs().map(p => this.resize(p)));
     }
     await this.page.goto(url, { waitUntil: "commit", timeout: 30_000 });
@@ -277,6 +315,7 @@ export class JevBrowser {
   // itself: the window goes fullscreen before document.fullscreenElement is set, so right after the
   // click document.exitFullscreen() would find nothing to exit.
   async resize(p) {
+    if (this.cdp) return this.resizeWindow(p);
     try {
       await p.setViewportSize(this.viewport);
     } catch (e) {
