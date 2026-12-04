@@ -17,6 +17,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { JevBrowser, VIEWPORT_RE } from "../src/session.mjs";
 import { formatRead } from "../src/prune.mjs";
+import { idleTimer } from "../src/idle.mjs";
 
 process.env.JEV_BROWSER_MCP = "1";   // src/jev.mjs: don't read the working directory's .env
 const require = createRequire(import.meta.url);
@@ -51,7 +52,16 @@ async function closeSession() {
 }
 const text = obj => ({ content: [{ type: "text", text: typeof obj === "string" ? obj : JSON.stringify(obj, null, 1) }] });
 const fail = e => ({ isError: true, content: [{ type: "text", text: String(e?.message ?? e).split("\n")[0] }] });
-const wrap = fn => async args => { try { return await fn(args); } catch (e) { return fail(e); } };
+// Attached to the user's browser, the session disconnects when idle (tabs stay open): the browser shows its
+// "controlled by automated test software" bar for as long as we are connected.
+async function detachSession() {
+  if (!session) return;
+  const s = session; session = undefined;
+  await (await s.catch(() => null))?.detach();
+}
+const idleMin = Number(process.env.JEV_BROWSER_IDLE_MIN ?? (process.env.JEV_BROWSER_CDP ? 10 : 0)) || 0;
+const idle = idleTimer(idleMin * 60_000, () => { detachSession().catch(() => {}); });
+const wrap = fn => async args => { idle.start(); try { return await fn(args); } catch (e) { return fail(e); } finally { idle.end(); } };
 const stderrLog = process.env.JEV_BROWSER_LOG === "1" ? s => process.stderr.write(s + "\n") : () => {};
 
 const server = new McpServer({ name: "jev-browser", version });

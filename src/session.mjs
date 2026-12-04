@@ -1017,6 +1017,13 @@ export class JevBrowser {
   }
 
   async screenshot({ path, fullPage = false } = {}) { return this.page.screenshot({ path, fullPage }); }
+  // Attached: drop the connection and leave every tab open, ours included (a page the user may still be finishing).
+  // The browser shows its "controlled by automated test software" bar for as long as we stay connected.
+  async detach() {
+    if (!this.cdp) return this.close();
+    await this.browser.close().catch(() => {});
+  }
+
   async close() {
     if (this.cdp) {   // attached: close the tabs we opened, then disconnect; the user's browser and their tabs stay
       await Promise.all([...this.own].map(p => p.close().catch(() => {})));
