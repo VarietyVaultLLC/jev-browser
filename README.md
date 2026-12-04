@@ -235,7 +235,10 @@ everyday, signed-in browser instead, tick "Allow remote debugging for this brows
 each new connection. Don't also start it with `--remote-debugging-port`: on the everyday profile that switches the
 setting off for that run. Attached either way, the session works only in tabs it opens itself: it never drives,
 follows, resizes or injects into a tab you have open, and on close it shuts its own tabs and disconnects, leaving
-the browser running.
+the browser running. A `viewport` opens a separate window of its own and sizes it for real, so your tabs are never
+shown scaled. The browser shows a "controlled by automated test software" bar while the session is connected, so the
+MCP server disconnects after `JEV_BROWSER_IDLE_MIN` minutes without a call (default 10 when attached, `0` never),
+leaving its tabs open; the next call connects again and the browser asks you to allow it.
 `JEV_BROWSER_CHANNEL` is the older name of `JEV_BROWSER` and still works. The MCP server
 reads `TYPESAFE_API_KEY` or `OPENROUTER_API_KEY` from its environment, or from the `.env` of a source checkout, but
 never from the `.env` of the directory it was started in.

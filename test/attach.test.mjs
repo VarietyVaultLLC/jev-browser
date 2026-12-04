@@ -109,6 +109,16 @@ test("attached: a viewport gets a real window of our own, never an emulated tab 
   assert.equal(theirs.pages().length, 2);
 });
 
+test("attached: detach disconnects and leaves every tab open, ours included", async t => {
+  const { dir, theirs, tab } = await usersBrowser(t);
+  const b = await JevBrowser.launch({ cdpUrl: dir });
+  await b.open(doc("ours"));
+  await b.detach();
+  assert.equal(b.browser.isConnected(), false);
+  assert.deepEqual(await titles(theirs), ["theirs", "ours"]);
+  assert.equal(await tab.evaluate(() => 1 + 1), 2);
+});
+
 test("attached: when its only tab was closed, the next open() makes a new tab instead of taking one", async t => {
   const { dir, theirs } = await usersBrowser(t);
   const b = await JevBrowser.launch({ cdpUrl: dir });
