@@ -138,12 +138,18 @@ export function browserSetting(env = process.env) {
 // else is a profile directory. Both resolve to the endpoint in the profile's DevToolsActivePort file, which the browser
 // writes once "Allow remote debugging for this browser instance" is ticked at edge://inspect/#remote-debugging
 // (Chromium 144+; the --remote-debugging-port flag is ignored on the everyday profile, and passing it there even
-// switches this off). The browser asks its user to allow each new connection.
+// switches this off). The browser asks its user to allow each new connection, so "relay" is the one to use every
+// day: it is the endpoint of the running relay (bin/jev-edge-relay.mjs), which holds one allowed connection for all.
 const EVERYDAY = { edge: ["Microsoft", "Edge"], msedge: ["Microsoft", "Edge"], chrome: ["Google", "Chrome"] };
+export const relayFile = (env = process.env) => join(env.LOCALAPPDATA || env.HOME || ".", "jev-edge-relay", "endpoint");
 export function cdpEndpoint(setting, { env = process.env, read = f => readFileSync(f, "utf8") } = {}) {
   setting = setting?.trim();
   if (!setting) return undefined;
   if (/^(https?|wss?):\/\//i.test(setting)) return setting;
+  if (setting.toLowerCase() === "relay") {
+    try { return read(relayFile(env)).trim(); }
+    catch { throw new Error(`The relay is not running (no ${relayFile(env)}): start it with "node bin/jev-edge-relay.mjs" (JEV_BROWSER_CDP=relay).`); }
+  }
   const named = EVERYDAY[setting.toLowerCase()];
   if (named && !env.LOCALAPPDATA) throw new Error(`JEV_BROWSER_CDP=${setting} finds the everyday profile on Windows only: set it to the browser's profile directory instead.`);
   const dir = named ? join(env.LOCALAPPDATA, ...named, "User Data") : setting;
