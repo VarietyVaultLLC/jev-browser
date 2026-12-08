@@ -239,6 +239,18 @@ the browser running. A `viewport` opens a separate window of its own and sizes i
 shown scaled. The browser shows a "controlled by automated test software" bar while the session is connected, so the
 MCP server disconnects after `JEV_BROWSER_IDLE_MIN` minutes without a call (default 10 when attached, `0` never),
 leaving its tabs open; the next call connects again and the browser asks you to allow it.
+
+**One Allow click per browser start, not per session: the relay.** The browser has no setting that stops it asking,
+so every session that attaches directly is one more click. `node bin/jev-edge-relay.mjs` (run it at logon) holds one
+connection to your everyday browser and shares it: it asks once when it connects, and again only after the browser
+restarts. Sessions then set `JEV_BROWSER_CDP=relay` (with `JEV_BROWSER_IDLE_MIN=0`: disconnecting from the relay
+saves nothing) and never cause a prompt, in any number of Claude sessions at once. Each one gets its own browser
+session inside the shared connection, and still works only in its own tabs. The relay listens on 127.0.0.1 only, at
+an address with a random token that it writes to `%LOCALAPPDATA%\jev-edge-relay\endpoint` on each start; its state
+log is `relay.log` beside it. Know the trade: any program running as you that reads that file can drive your
+signed-in browser without a prompt, and the "controlled by automated test software" bar stays up while the relay is
+connected. `JEV_RELAY_BROWSER` picks `chrome` or a profile directory instead of `edge`; `JEV_RELAY_PORT` moves it off
+9223. If you click Block, it waits ten minutes before it asks again.
 `JEV_BROWSER_CHANNEL` is the older name of `JEV_BROWSER` and still works. The MCP server
 reads `TYPESAFE_API_KEY` or `OPENROUTER_API_KEY` from its environment, or from the `.env` of a source checkout, but
 never from the `.env` of the directory it was started in.
