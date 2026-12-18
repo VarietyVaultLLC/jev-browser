@@ -62,10 +62,16 @@ test("attached: a download stays the user's, in their own download folder under 
   const dir = mkdtempSync(join(tmpdir(), "jev-dl-")), dl = join(dir, "downloads");
   mkdirSync(join(dir, "Default"), { recursive: true }); mkdirSync(dl);
   writeFileSync(join(dir, "Default", "Preferences"), JSON.stringify({ download: { default_directory: dl, prompt_for_download: false } }));
-  const proc = spawn(chromium.executablePath(), ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${dir}`, "--no-first-run", "about:blank"]);
-  let b;
-  t.after(async () => { await b?.close(); proc.kill(); await once(proc, "exit"); rmSync(dir, { recursive: true, force: true }); });
-  await until(() => existsSync(join(dir, "DevToolsActivePort")), 15_000);
+  // --no-sandbox: Linux CI runners refuse Chromium's sandbox (Playwright adds the same flag to its own launches)
+  const proc = spawn(chromium.executablePath(), ["--headless=new", "--no-sandbox", "--remote-debugging-port=0", `--user-data-dir=${dir}`, "--no-first-run", "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
+  let b, stderr = "";
+  proc.stderr.on("data", d => { stderr += d; });
+  t.after(async () => {
+    await b?.close();
+    if (proc.exitCode === null && proc.signalCode === null) { proc.kill(); await once(proc, "exit"); }   // an exited process never emits "exit" again
+    rmSync(dir, { recursive: true, force: true });
+  });
+  await until(() => existsSync(join(dir, "DevToolsActivePort")), 15_000).catch(() => { throw new Error(`browser did not start: ${stderr.slice(-500)}`); });
   b = await JevBrowser.launch({ cdpUrl: dir });
   await b.open(`data:text/html,<a id=a download="report.txt" href="data:text/plain,hello">get</a>`);
   await b.page.click("#a");
