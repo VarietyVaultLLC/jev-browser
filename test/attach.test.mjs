@@ -3,7 +3,9 @@
 // browser" is a Playwright Chromium on a temp profile with a debug port.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright";
@@ -52,6 +54,25 @@ async function usersBrowser(t) {
   return { dir, theirs, tab };
 }
 const titles = ctx => Promise.all(ctx.pages().map(p => p.title()));
+
+test("attached: a download stays the user's, in their own download folder under its real name", async t => {
+  // Playwright's attach points every download in the browser, the user's own clicks included, at its own temp folder
+  // under a GUID name with no extension, and that folder is deleted later. The browser here is a plain one, not
+  // Playwright-managed, so once jev hands downloads back its own download folder is the only setting in play.
+  const dir = mkdtempSync(join(tmpdir(), "jev-dl-")), dl = join(dir, "downloads");
+  mkdirSync(join(dir, "Default"), { recursive: true }); mkdirSync(dl);
+  writeFileSync(join(dir, "Default", "Preferences"), JSON.stringify({ download: { default_directory: dl, prompt_for_download: false } }));
+  const proc = spawn(chromium.executablePath(), ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${dir}`, "--no-first-run", "about:blank"]);
+  let b;
+  t.after(async () => { await b?.close(); proc.kill(); await once(proc, "exit"); rmSync(dir, { recursive: true, force: true }); });
+  await until(() => existsSync(join(dir, "DevToolsActivePort")), 15_000);
+  b = await JevBrowser.launch({ cdpUrl: dir });
+  await b.open(`data:text/html,<a id=a download="report.txt" href="data:text/plain,hello">get</a>`);
+  await b.page.click("#a");
+  await until(() => existsSync(join(dl, "report.txt")), 10_000).catch(() => {});
+  assert.deepEqual(readdirSync(dl), ["report.txt"]);
+  assert.equal(readFileSync(join(dl, "report.txt"), "utf8"), "hello");
+});
 
 test("attached: works in a tab of its own and never drives, follows or resizes the user's tabs", async t => {
   const { dir, theirs, tab } = await usersBrowser(t);

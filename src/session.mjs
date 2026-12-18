@@ -187,6 +187,10 @@ export class JevBrowser {
         throw new Error(`Could not attach to ${endpoint} (JEV_BROWSER_CDP=${cdpUrl}): the browser is not running, its remote debugging is off, or the connection was not allowed. ${String(e.message).split("\n")[0]}`);
       }
       context = browser.contexts()[0] ?? await browser.newContext();
+      // Playwright's attach points every download in the browser, the user's own included, at its temp folder under a
+      // GUID name, and deletes that folder later. Hand downloads back to the browser's own setting.
+      const s = await browser.newBrowserCDPSession();
+      try { await s.send("Browser.setDownloadBehavior", { behavior: "default" }); } finally { await s.detach().catch(() => {}); }
     } else if (userDataDir) {
       context = await chromium.launchPersistentContext(userDataDir, { ...opts, viewport });
     } else {
